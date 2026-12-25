@@ -7,6 +7,7 @@ import Avatar from "../components/Avatar.jsx";
 import ChatList from "../components/ChatList.jsx";
 import ChatWindow from "../components/ChatWindow.jsx";
 import SearchBox from "../components/SearchBox.jsx";
+import { HeaderThemeControls } from "../components/ThemeControls.jsx";
 import { useChatSocket } from "../useChatSocket.js";
 
 const PAGE = 30;
@@ -107,21 +108,62 @@ export default function Chats() {
     <div className={`app ${active ? "has-active" : ""}`}>
       <aside className="side">
         <header className="row head">
-          <Avatar initials={user.initials} seed={user.username} size={36} />
-          <span className="grow"><b>{user.display_name}</b><br /><span className="muted small">@{user.username}</span></span>
-          <Link to="/profile" className="small">Profile</Link>
-          <button className="link small" onClick={logout}>Log out</button>
+          <Avatar initials={user.initials} seed={user.username} size={38} />
+          <span className="grow">
+            <b>{user.display_name}</b>
+            <br />
+            <span className="muted small">@{user.username}</span>
+          </span>
+          <div className="header-actions">
+            <HeaderThemeControls />
+            <Link to="/profile" className="icon-btn" title="Edit profile" aria-label="Edit profile">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                <circle cx="12" cy="7" r="4" />
+              </svg>
+            </Link>
+            <button type="button" className="icon-btn" onClick={logout} title="Log out" aria-label="Log out">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+            </button>
+          </div>
         </header>
         <SearchBox onOpen={pick} />
-        <div className="list"><ChatList convs={convs} activeId={activeId} meId={user.id} onPick={pick} /></div>
+        <div className="list">
+          <ChatList convs={convs} activeId={activeId} meId={user.id} onPick={pick} />
+        </div>
       </aside>
+
       <main className="main">
         {notice && <div className="toast">{notice}</div>}
         {active ? (
-          <ChatWindow conv={active} meId={user.id} messages={list} hasMore={more[activeId] && firstSeq > 1} online={online}
-            onSend={sendText} onBack={() => setActiveId(null)} onLoadOlder={() => loadHistory(activeId, firstSeq)} />
+          <ChatWindow
+            conv={active}
+            meId={user.id}
+            messages={list}
+            hasMore={more[activeId] && firstSeq > 1}
+            online={online}
+            onSend={sendText}
+            onBack={() => setActiveId(null)}
+            onLoadOlder={() => loadHistory(activeId, firstSeq)}
+          />
         ) : (
-          <p className="muted center pad">Select a chat or search a username</p>
+          <div className="empty-state">
+            <div className="empty-orb">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M3.6 9h16.8M3.6 15h16.8" />
+                <path d="M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
+              </svg>
+            </div>
+            <h2 style={{ margin: 0, fontSize: 18 }}>WebChat</h2>
+            <p className="muted small" style={{ maxWidth: 300 }}>
+              Select a conversation from the sidebar or search for a username to start messaging in real time.
+            </p>
+          </div>
         )}
       </main>
     </div>

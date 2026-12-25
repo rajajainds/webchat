@@ -2,7 +2,7 @@ import os
 import tempfile
 import uuid
 
-os.environ.update(ENV="test", JWT_SECRET="x" * 40,
+os.environ.update(ENV="test", JWT_SECRET="x" * 40, OTP_PROVIDER="dev", FALLBACK_OTP="", GOOGLE_CLIENT_ID="",
                   DATABASE_URL=f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/test.db")
 
 import pytest

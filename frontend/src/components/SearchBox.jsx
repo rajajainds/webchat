@@ -26,15 +26,38 @@ export default function SearchBox({ onOpen }) {
 
   return (
     <div className="search">
-      <input placeholder="Search username" value={q} onChange={(e) => setQ(e.target.value.toLowerCase())} maxLength={20} />
-      {error && <p className="error small">{error}</p>}
-      {q.length >= 2 && results.length === 0 && !error && <p className="muted small">No users found</p>}
-      {results.map((u) => (
-        <button key={u.id} className="row" onClick={() => open(u.username)}>
-          <Avatar initials={u.initials} seed={u.username} size={36} />
-          <span><b>{u.display_name}</b><br /><span className="muted small">@{u.username}</span></span>
-        </button>
-      ))}
+      <div className="input-wrap">
+        <span className="input-icon">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+        </span>
+        <input
+          placeholder="Search username..."
+          value={q}
+          onChange={(e) => setQ(e.target.value.toLowerCase())}
+          maxLength={20}
+        />
+      </div>
+      {error && <p className="error small" style={{ marginTop: 6 }}>{error}</p>}
+      {q.length >= 2 && results.length === 0 && !error && (
+        <p className="muted small" style={{ marginTop: 8 }}>No users found</p>
+      )}
+      {results.length > 0 && (
+        <div className="search-results">
+          {results.map((u) => (
+            <button key={u.id} className="row" onClick={() => open(u.username)}>
+              <Avatar initials={u.initials} seed={u.username} size={36} />
+              <span>
+                <b>{u.display_name}</b>
+                <br />
+                <span className="muted small">@{u.username}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-# Sprint 1: register (email + OTP + password), login, refresh, logout.
+# Register (email + OTP + password), login, Google Sign-In, refresh, logout.
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_, select
@@ -9,11 +9,26 @@ from app.core.ratelimit import client_ip, hit
 from app.core.security import DUMMY_HASH, hash_password, make_token, read_token, verify_password
 from app.deps import get_db
 from app.models.user import User
-from app.schemas.auth import EmailIn, LoginIn, RefreshIn, SetPasswordIn, TokensOut, VerifyIn
+from app.schemas.auth import (
+    AuthConfigOut,
+    EmailIn,
+    GoogleAuthIn,
+    LoginIn,
+    RefreshIn,
+    SetPasswordIn,
+    TokensOut,
+    VerifyIn,
+)
 from app.services import auth as tokens
+from app.services.google_auth import verify_google_user
 from app.services.otp import otp
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+@router.get("/config", response_model=AuthConfigOut)
+async def auth_config():
+    return {"google_client_id": settings.google_client_id.strip() or None}
 
 
 @router.post("/register", status_code=202)
@@ -59,10 +74,34 @@ async def login(body: LoginIn, request: Request, db: AsyncSession = Depends(get_
     hit(f"login-ip:{client_ip(request)}", 20, 300)
     hit(f"login-id:{ident}", 8, 300)
     user = await db.scalar(select(User).where(or_(User.email == ident, User.username == ident)))
-    # Always hash-compare, even for unknown users, so timing does not leak anything.
-    ok = await verify_password(body.password, user.password_hash if user else DUMMY_HASH)
-    if not user or not ok:
+    # Google-only accounts have a "!" sentinel hash and cannot log in with a password.
+    has_pw = bool(user and user.password_hash and not user.password_hash.startswith("!"))
+    ok = await verify_password(body.password, user.password_hash if has_pw else DUMMY_HASH)
+    if not user or not has_pw or not ok:
         raise HTTPException(401, "Wrong email/username or password")
+    return await tokens.issue_tokens(db, user)
+
+
+@router.post("/google", response_model=TokensOut)
+async def google_signin(body: GoogleAuthIn, request: Request, db: AsyncSession = Depends(get_db)):
+    hit(f"google-ip:{client_ip(request)}", 20, 300)
+    guser = await verify_google_user(access_token=body.access_token, credential=body.credential)
+    user = await db.scalar(select(User).where(User.email == guser["email"]))
+    if not user:
+        user = User(
+            email=guser["email"],
+            password_hash="!google",
+            first_name=guser["first_name"],
+            last_name=guser["last_name"],
+        )
+        db.add(user)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            user = await db.scalar(select(User).where(User.email == guser["email"]))
+            if not user:
+                raise HTTPException(409, "Could not complete Google sign-in")
     return await tokens.issue_tokens(db, user)
 
 

@@ -1,7 +1,6 @@
-# Email OTP. Three interchangeable providers, same two methods: send(email), check(email, code).
-#   EmailOtp  - we make, store and check the code ourselves; any SMTP server sends the mail
-#   TwilioOtp - Twilio Verify does all of it (needs a SendGrid account behind it)
-#   DevOtp    - local only: code is always 123456
+# Email OTP. Standard 6-digit SMTP OTP with optional FALLBACK_OTP from .env.
+#   EmailOtp - generates, stores, and emails a 6-digit code via SMTP
+#   DevOtp   - local/fallback mode when SMTP is not configured
 import asyncio
 import hmac
 import logging
@@ -10,8 +9,6 @@ import smtplib
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from fastapi import HTTPException
-from twilio.base.exceptions import TwilioRestException
-from twilio.rest import Client
 from app.config import settings
 from app.db.postgres import SessionLocal
 from app.models.user import OtpCode
@@ -29,14 +26,19 @@ def _utc(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)  # sqlite (tests) returns naive
 
 
+def _matches_fallback(code: str) -> bool:
+    fb = settings.fallback_otp
+    return bool(fb and hmac.compare_digest(code, fb))
+
+
 # ---------- sending the mail (any SMTP server: Gmail, Brevo, AWS SES, ...) ----------
 def _smtp_send_sync(to: str, code: str) -> None:
     msg = EmailMessage()
-    msg["Subject"] = "Your Web Chat verification code"
+    msg["Subject"] = "Your WebChat verification code"
     msg["From"] = settings.smtp_from
     msg["To"] = to
     msg.set_content(
-        f"Your Web Chat verification code is {code}\n\n"
+        f"Your WebChat verification code is {code}\n\n"
         f"It expires in {settings.otp_minutes} minutes. If you did not ask for it, ignore this email."
     )
     if settings.smtp_port == 465:  # implicit TLS
@@ -66,29 +68,40 @@ class EmailOtp:
     async def send(self, email: str) -> None:
         now = _now()
         code = f"{secrets.randbelow(10**6):06d}"  # secure random, always 6 digits
-        async with SessionLocal() as db:
-            row = await db.get(OtpCode, email)
-            if row and (now - _utc(row.sent_at)).total_seconds() < COOLDOWN_S:
-                raise HTTPException(429, "Please wait a minute before asking for a new code.")
-            if row:  # a new code replaces the old one
-                row.code_hash, row.attempts = self._digest(email, code), 0
-                row.sent_at, row.expires_at = now, now + timedelta(minutes=settings.otp_minutes)
-            else:
-                db.add(OtpCode(email=email, code_hash=self._digest(email, code), sent_at=now,
-                               expires_at=now + timedelta(minutes=settings.otp_minutes)))
-            await db.commit()
         try:
+            async with SessionLocal() as db:
+                row = await db.get(OtpCode, email)
+                if row and (now - _utc(row.sent_at)).total_seconds() < COOLDOWN_S:
+                    raise HTTPException(429, "Please wait a minute before asking for a new code.")
+                if row:  # a new code replaces the old one
+                    row.code_hash, row.attempts = self._digest(email, code), 0
+                    row.sent_at, row.expires_at = now, now + timedelta(minutes=settings.otp_minutes)
+                else:
+                    db.add(OtpCode(email=email, code_hash=self._digest(email, code), sent_at=now,
+                                   expires_at=now + timedelta(minutes=settings.otp_minutes)))
+                await db.commit()
             await self.sender(email, code)
+        except HTTPException:
+            raise
         except Exception as e:
             log.warning("email send failed: %s", type(e).__name__)
-            async with SessionLocal() as db:  # let the user retry at once
-                row = await db.get(OtpCode, email)
-                if row:
-                    await db.delete(row)
-                    await db.commit()
+            try:
+                async with SessionLocal() as db:  # clean up failed send so user can retry immediately
+                    row = await db.get(OtpCode, email)
+                    if row:
+                        await db.delete(row)
+                        await db.commit()
+            except Exception:
+                pass
+            if settings.fallback_otp:
+                # Universal fallback OTP is configured in .env; allow signup to proceed.
+                log.warning("SMTP failed; fallback OTP remains active for %s", email)
+                return
             raise HTTPException(503, "Could not send the code. Try again.")
 
     async def check(self, email: str, code: str) -> bool:
+        if _matches_fallback(code):
+            return True
         async with SessionLocal() as db:
             row = await db.get(OtpCode, email)
             if not row or _utc(row.expires_at) < _now() or row.attempts >= MAX_ATTEMPTS:
@@ -101,46 +114,27 @@ class EmailOtp:
             return ok
 
 
-class TwilioOtp:
-    def __init__(self) -> None:
-        client = Client(settings.twilio_account_sid, settings.twilio_auth_token)
-        self.svc = client.verify.v2.services(settings.twilio_verify_sid)
-
-    async def send(self, email: str) -> None:
-        try:
-            await asyncio.to_thread(self.svc.verifications.create, to=email, channel="email")
-        except TwilioRestException as e:
-            log.warning("twilio send failed: %s", e.code)
-            if e.status == 429:
-                raise HTTPException(429, "Too many codes requested. Try again later.")
-            raise HTTPException(503, "Could not send the code. Try again.")
-
-    async def check(self, email: str, code: str) -> bool:
-        try:
-            r = await asyncio.to_thread(self.svc.verification_checks.create, to=email, code=code)
-        except TwilioRestException as e:
-            if e.status == 404:  # code expired or never sent
-                return False
-            log.warning("twilio check failed: %s", e.code)
-            raise HTTPException(503, "Could not verify the code. Try again.")
-        return r.status == "approved"
-
-
 class DevOtp:
     async def send(self, email: str) -> None:
-        log.warning("DEV OTP for %s is 123456", email)
+        log.info("OTP requested for %s (dev/fallback mode)", email)
 
     async def check(self, email: str, code: str) -> bool:
-        return code == "123456"
+        if _matches_fallback(code):
+            return True
+        if settings.env != "prod":
+            return hmac.compare_digest(code, "123456")
+        return False
 
 
 def _pick():
     name = settings.otp_provider
-    if name == "auto":  # first one that is configured
-        name = "twilio" if settings.twilio_verify_sid else "email" if settings.smtp_host else "dev"
-    if name == "dev" and settings.env == "prod":
-        raise RuntimeError("DevOtp must not run in prod")
-    return {"twilio": TwilioOtp, "email": EmailOtp, "dev": DevOtp}[name]()
+    if name == "auto":
+        name = "email" if settings.smtp_host else "dev"
+    if name not in ("email", "dev"):
+        raise RuntimeError(f"Unsupported OTP_PROVIDER: {name}")
+    if name == "dev" and settings.env == "prod" and not settings.fallback_otp:
+        raise RuntimeError("DevOtp must not run in prod without FALLBACK_OTP")
+    return {"email": EmailOtp, "dev": DevOtp}[name]()
 
 
 otp = _pick()

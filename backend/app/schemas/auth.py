@@ -1,7 +1,7 @@
 # Request/response shapes for auth endpoints.
 import re
 from typing import Annotated
-from pydantic import AfterValidator, BaseModel, EmailStr, StringConstraints
+from pydantic import AfterValidator, BaseModel, EmailStr, StringConstraints, model_validator
 
 
 def _lower(v: str) -> str:
@@ -24,7 +24,7 @@ class EmailIn(BaseModel):
 
 class VerifyIn(BaseModel):
     email: Email
-    code: Annotated[str, StringConstraints(pattern=r"^\d{4,10}$")]
+    code: Annotated[str, StringConstraints(pattern=r"^\d{6,9}$")]
 
 
 class SetPasswordIn(BaseModel):
@@ -37,6 +37,17 @@ class LoginIn(BaseModel):
     password: Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
+class GoogleAuthIn(BaseModel):
+    access_token: str | None = None
+    credential: str | None = None
+
+    @model_validator(mode="after")
+    def _one_token(self):
+        if not (self.access_token or self.credential):
+            raise ValueError("Provide a Google access_token or credential")
+        return self
+
+
 class RefreshIn(BaseModel):
     refresh_token: str
 
@@ -45,3 +56,7 @@ class TokensOut(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+
+
+class AuthConfigOut(BaseModel):
+    google_client_id: str | None = None

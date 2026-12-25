@@ -29,10 +29,13 @@ async function refresh() {
   return refreshing;
 }
 
-function errorText(data) {
+function errorText(data, res) {
   const d = data?.detail;
   if (typeof d === "string") return d;
   if (Array.isArray(d) && d[0]?.msg) return d[0].msg.replace(/^Value error, /, "");
+  if (res && res.status >= 500 && !data) {
+    return "Cannot reach the server. Please make sure the backend is running.";
+  }
   return "Something went wrong";
 }
 
@@ -50,6 +53,6 @@ export async function api(path, { method = "GET", body } = {}, auth = true) {
   if (res.status === 401 && auth && (await refresh())) res = await send();
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorText(data));
+  if (!res.ok) throw new Error(errorText(data, res));
   return data;
 }

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api.js";
 import { useAuth } from "../AuthContext.jsx";
+import AuthShell from "../components/AuthShell.jsx";
 import Avatar from "../components/Avatar.jsx";
 
 export default function Profile() {
@@ -28,22 +29,59 @@ export default function Profile() {
     try {
       setUser(await api("/users/me/profile", { method: "PUT", body: form }));
       nav("/");
-    } catch (err) { setError(err.message); }
+    } catch (err) {
+      setError(err.message);
+    }
     setBusy(false);
   }
 
   return (
-    <form className="card" onSubmit={submit}>
-      <h1>{isNew ? "Create your profile" : "Edit profile"}</h1>
-      <div className="center"><Avatar initials={initials} seed={form.username} size={72} /></div>
-      <input placeholder="Username (a-z, 0-9, . _)" value={form.username} onChange={set("username")} maxLength={20} autoFocus />
-      <input placeholder="First name" value={form.first_name} onChange={set("first_name")} maxLength={50} />
-      <input placeholder="Last name (optional)" value={form.last_name} onChange={set("last_name")} maxLength={50} />
-      <input placeholder="Bio (optional)" value={form.bio} onChange={set("bio")} maxLength={160} />
-      {error && <p className="error">{error}</p>}
-      <button disabled={busy || !form.username || !form.first_name.trim()}>{isNew ? "Continue" : "Save"}</button>
-      {!isNew && <Link to="/" className="muted">Back to chats</Link>}
-      <button type="button" className="link" onClick={logout}>Log out</button>
-    </form>
+    <AuthShell>
+      <form className="card" onSubmit={submit}>
+        <div className="center" style={{ flexDirection: "column", gap: 10 }}>
+          <div className="avatar-ring">
+            <Avatar initials={initials} seed={form.username} size={72} />
+          </div>
+          <div>
+            <h1 style={{ textAlign: "center" }}>{isNew ? "Create your profile" : "Edit profile"}</h1>
+            <p className="muted small" style={{ textAlign: "center" }}>
+              {isNew ? "Set your public identity on WebChat" : "Update how others see you"}
+            </p>
+          </div>
+        </div>
+
+        <label className="field">
+          <span className="field-label">Username</span>
+          <input placeholder="a-z, 0-9, . _" value={form.username} onChange={set("username")} maxLength={20} autoFocus />
+        </label>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <label className="field">
+            <span className="field-label">First name</span>
+            <input placeholder="First name" value={form.first_name} onChange={set("first_name")} maxLength={50} />
+          </label>
+          <label className="field">
+            <span className="field-label">Last name</span>
+            <input placeholder="Optional" value={form.last_name} onChange={set("last_name")} maxLength={50} />
+          </label>
+        </div>
+
+        <label className="field">
+          <span className="field-label">Bio</span>
+          <input placeholder="A short bio (optional)" value={form.bio} onChange={set("bio")} maxLength={160} />
+        </label>
+
+        {error && <p className="error-banner">{error}</p>}
+
+        <button type="submit" className="primary" disabled={busy || !form.username || !form.first_name.trim()}>
+          {busy ? "Saving..." : isNew ? "Continue to Chats" : "Save changes"}
+        </button>
+
+        <div className="card-footer" style={{ display: "flex", justifyContent: isNew ? "flex-end" : "space-between", alignItems: "center" }}>
+          {!isNew && <Link to="/">Back to chats</Link>}
+          <button type="button" className="link small" onClick={logout}>Log out</button>
+        </div>
+      </form>
+    </AuthShell>
   );
 }
