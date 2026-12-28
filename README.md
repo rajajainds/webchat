@@ -1,6 +1,6 @@
 # WebChat
 
-A real-time, one-to-one chat application with verified email accounts and Google Sign-In. Built with a Python (FastAPI) backend, React 19 frontend, PostgreSQL for accounts and sessions, MongoDB for messages, WebSockets for live delivery, SMTP email OTP verification, and a modern Light & Dark UI.
+A real-time, one-to-one chat application with **Google Sign-In** (Google OAuth 2.0) and email/password authentication. Built with a Python (FastAPI) backend, React 19 frontend, PostgreSQL for accounts and sessions, MongoDB for messages, WebSockets for live delivery, and a modern Light & Dark UI.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.142-009688?logo=fastapi&logoColor=white)
@@ -11,14 +11,14 @@ A real-time, one-to-one chat application with verified email accounts and Google
 
 ## Features
 
-- **Verified Accounts & Google Sign-In:** Register with email + 6-digit SMTP OTP verification and password, or sign in instantly via **Continue with Google** (verified server-side against Google OAuth 2.0).
+- **Google Sign-In (Google OAuth 2.0):** Sign in seamlessly via **Continue with Google** using Google Identity Services, with server-side token, issuer, audience (`GOOGLE_CLIENT_ID`), and verified-email validation.
 - **Profiles:** Unique lowercase username, first name, optional last name, and bio. Auto-generated initials avatar (`RJ`, or `R` with no last name).
 - **Modern Light & Dark UI:** Responsive split-pane chat layout, Light & Dark theme toggle persisted in `localStorage`, and an interactive **Web Network** canvas backdrop on authentication screens.
 - **User Discovery:** Search users by username prefix and open a one-to-one conversation.
 - **Real-Time Messaging:** Text and emoji over WebSockets. English, Hindi (Devanagari), and emoji can be mixed seamlessly in a single message.
 - **Zero Message Loss:** Every message is persisted in MongoDB *before* delivery. Offline users and second-device logins always see full history and accurate unread counts.
 - **Multi-Device Sync:** The same account can stay active on multiple devices simultaneously with live message and read-state synchronization.
-- **Security:** `argon2id` password hashing, short-lived `HS256` JWT access tokens, rotating single-use SHA-256 refresh tokens, HMAC-hashed OTP codes, sliding-window rate limits, token-authenticated WebSockets, strict input validation, and a built-in [Privacy Policy](PRIVACY_POLICY.md) (`/privacy`).
+- **Security:** `argon2id` password hashing, short-lived `HS256` JWT access tokens, rotating single-use SHA-256 refresh tokens, sliding-window rate limits, token-authenticated WebSockets, strict input validation, and a built-in [Privacy Policy](PRIVACY_POLICY.md) (`/privacy`).
 
 ## Architecture
 
@@ -28,11 +28,10 @@ flowchart TD
 
     subgraph EC2["AWS EC2 Host (Docker Compose)"]
         N -->|"HTTP & WS Upgrade"| A["FastAPI Backend (Uvicorn)<br/>REST + WebSocket Manager"]
-        A -->|"SQL"| P[("PostgreSQL 17<br/>users, refresh_tokens, otp_codes")]
+        A -->|"SQL"| P[("PostgreSQL 17<br/>users, refresh_tokens")]
     end
 
     A -->|"messages"| M[("MongoDB / MongoDB Atlas<br/>conversations, messages")]
-    A -->|"send 6-digit OTP"| T["SMTP Email Provider"]
     A -->|"verify token & audience"| G["Google OAuth 2.0"]
 ```
 
@@ -43,8 +42,9 @@ flowchart TD
 | Decision | Why |
 |---|---|
 | Single-origin Nginx reverse proxy | Nginx serves the React build over HTTPS and proxies `/api/` and `/ws` to FastAPI, avoiding CORS complexity and keeping Postgres and FastAPI unexposed to the public internet. |
+| Server-side Google OAuth verification | Google tokens are validated directly against Google OAuth endpoints (`aud`/`azp` and `email_verified`) before issuing WebChat JWTs; Google-only accounts cannot be accessed via password login. |
 | Persist first, push second | A message is saved to MongoDB before any delivery attempt, so an offline receiver loses nothing and no external push queue is needed. |
-| PostgreSQL for identity, MongoDB for chat | Accounts, refresh tokens, and OTP hashes need relational constraints. Messages are an append-only stream queried by conversation and sequence. |
+| PostgreSQL for identity, MongoDB for chat | Accounts and refresh tokens need relational constraints. Messages are an append-only stream queried by conversation and sequence. |
 | Per-conversation `seq` number | An atomic `$inc` assigns each message its display order and makes unread counts exact: `unread = last_seq - my_read_seq`. |
 | `client_msg_id` idempotency | The client tags every outgoing message with a UUID so retries after a dropped connection return the saved message without creating duplicates. |
 | One conversation per pair | `pair_key` (sorted user IDs) has a unique index so two users can never create duplicate chat rooms. |
@@ -75,10 +75,10 @@ flowchart TD
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 19, Vite, React Router, `emoji-picker-react` |
+| Frontend | React 19, Vite, React Router, `emoji-picker-react`, Google Identity Services |
 | Backend | Python 3.12, FastAPI, Uvicorn, Pydantic v2, SQLAlchemy 2 (async) + `asyncpg`, PyMongo (native async), PyJWT, `pwdlib` (`argon2id`), `httpx` |
 | Databases | PostgreSQL 17, MongoDB 8 (Docker Compose locally; MongoDB Atlas in production) |
-| Auth & Email | JWT access + rotating SHA-256 refresh tokens, SMTP email OTP, Google OAuth 2.0 (`GOOGLE_CLIENT_ID`) |
+| Auth | Google OAuth 2.0 (`GOOGLE_CLIENT_ID`), `HS256` JWT access tokens + rotating SHA-256 refresh tokens |
 | Production | AWS EC2, Docker Compose, Nginx + Let's Encrypt TLS |
 | Tests | `pytest`, FastAPI `TestClient` |
 
@@ -111,7 +111,7 @@ npm run dev                        # http://localhost:5173
 
 1. Create an **OAuth 2.0 Web Client ID** in Google Cloud Console and add your frontend origins (e.g. `http://localhost:5173` and your production HTTPS domain) under **Authorized JavaScript origins**.
 2. Configure the OAuth Consent Screen with app name **WebChat** and your live Privacy Policy URL (`https://<your-domain>/privacy`, documented in [PRIVACY_POLICY.md](PRIVACY_POLICY.md)).
-3. Set `GOOGLE_CLIENT_ID` in `backend/.env` and restart the backend.
+3. Set `GOOGLE_CLIENT_ID` in `backend/.env` and restart the backend. The frontend fetches the public client ID dynamically from `GET /api/auth/config`.
 
 ## Production Deployment (AWS EC2)
 
@@ -128,17 +128,15 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ## Configuration
 
-Environment variables live in `backend/.env` (never committed; see [`backend/.env.example`](backend/.env.example) for a safe template).
+Environment variables live in `backend/.env` (never committed; see [`backend/.env.example`](backend/.env.example) for a template).
 
 | Variable | Meaning |
 |---|---|
 | `ENV` | `dev` for local development, `prod` for production |
 | `DATABASE_URL` | `postgresql+asyncpg://<user>:<password>@<host>:<port>/<dbname>` |
 | `MONGO_URL`, `MONGO_DB` | MongoDB / MongoDB Atlas connection string and database name |
-| `JWT_SECRET` | Strong 32+ character random secret used to sign JWTs and OTP HMAC digests |
+| `JWT_SECRET` | Strong 32+ character random secret used to sign JWTs |
 | `ALLOWED_ORIGINS` | Comma-separated allowed frontend origins |
-| `OTP_PROVIDER` | `auto` (uses `email` when `SMTP_HOST` is set), `email`, or `dev` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP server settings for delivering 6-digit email verification codes |
 | `GOOGLE_CLIENT_ID` | Google OAuth 2.0 Web Client ID for **Continue with Google** |
 
 ## API
@@ -148,11 +146,8 @@ All REST endpoints are under `/api`. Interactive OpenAPI docs are available at `
 | Method and path | Auth | Purpose |
 |---|---|---|
 | `GET /auth/config` | none | Public auth configuration (`google_client_id`) |
-| `POST /auth/register` | none | Send 6-digit email verification OTP |
-| `POST /auth/verify-otp` | none | Verify OTP and return a short-lived signup token |
-| `POST /auth/set-password` | none | Create account and issue tokens |
-| `POST /auth/login` | none | Email or username + password |
 | `POST /auth/google` | none | Verify Google OAuth token and issue session tokens |
+| `POST /auth/login` | none | Email or username + password |
 | `POST /auth/refresh` | none | Rotate refresh token |
 | `POST /auth/logout` | none | Revoke refresh token |
 | `GET /users/me` | Bearer | Current user profile |
@@ -182,9 +177,9 @@ webchat/
 │   │   ├── deps.py            # DB session & current-user dependency
 │   │   ├── core/              # argon2id/JWT security, rate limiter, text rules
 │   │   ├── db/                # PostgreSQL and MongoDB clients
-│   │   ├── models/            # SQLAlchemy tables (users, refresh_tokens, otp_codes)
+│   │   ├── models/            # SQLAlchemy tables (users, refresh_tokens)
 │   │   ├── schemas/           # Pydantic request/response schemas
-│   │   ├── services/          # otp (SMTP), google_auth, auth (tokens), chat (MongoDB)
+│   │   ├── services/          # google_auth, auth (tokens), chat (MongoDB)
 │   │   ├── routers/           # auth, users, conversations, ws
 │   │   └── ws/manager.py      # Multi-device WebSocket connection manager
 │   ├── Dockerfile             # Production backend image
@@ -205,7 +200,7 @@ webchat/
 cd backend && pytest
 ```
 
-The test suite covers email + OTP signup, Google Sign-In token verification, profile rules, login, refresh-token rotation, username search, live chat with Hindi and emoji, multi-device delivery, offline messages, idempotent retries, and WebSocket authentication.
+The test suite covers Google Sign-In token verification, profile rules, login, refresh-token rotation, username search, live chat with Hindi and emoji, multi-device delivery, offline messages, idempotent retries, and WebSocket authentication.
 
 ## Author
 

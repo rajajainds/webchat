@@ -1,5 +1,17 @@
+# Environments & secrets
 .env
-node_modules
-dist
-__pycache__
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
 *.db
+
+# Node / Vite
+node_modules/
+dist/

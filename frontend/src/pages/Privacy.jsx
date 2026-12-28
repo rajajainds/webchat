@@ -19,13 +19,13 @@ export default function Privacy() {
           <h2>1. Information We Collect</h2>
           <ul>
             <li>
-              <b>Account &amp; Auth:</b> Email address and salted <code>argon2id</code> password hash for email
-              accounts. Verification codes are stored only as keyed HMAC digests.
-            </li>
-            <li>
               <b>Google Sign-In:</b> Requests only basic identity scopes (<code>openid</code>,{" "}
               <code>email</code>, <code>profile</code>) to receive your verified email and display name. We
               never access Gmail, Drive, Contacts, or other Google data.
+            </li>
+            <li>
+              <b>Email &amp; Password Accounts:</b> Stores your email address and a salted{" "}
+              <code>argon2id</code> password hash. Plaintext passwords are never stored.
             </li>
             <li>
               <b>Profile:</b> Your public <code>@username</code>, first name, optional last name, and optional

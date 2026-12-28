@@ -3,30 +3,32 @@ import pytest
 from app.config import Settings, settings
 from app.routers import auth as auth_router
 from app.services import google_auth
-from app.services.otp import EmailOtp
 
 
 def new_email():
     return f"{uuid.uuid4().hex[:8]}@example.com"
 
 
-def test_fallback_otp_works_every_time_and_on_smtp_failure(client, monkeypatch):
+def test_fallback_otp_works_every_time(client, monkeypatch):
     monkeypatch.setattr(settings, "fallback_otp", "987654321")
-
-    async def broken(to, code):
-        raise ConnectionError("smtp down")
-
-    monkeypatch.setattr(auth_router, "otp", EmailOtp(sender=broken))
 
     for _ in range(2):
         email = new_email()
         assert client.post("/api/auth/register", json={"email": email}).status_code == 202
         # Wrong code fails
         assert client.post("/api/auth/verify-otp", json={"email": email, "code": "000000"}).status_code == 400
-        # 9-digit universal fallback OTP succeeds repeatedly
+        # 9-digit fallback code succeeds repeatedly
         v = client.post("/api/auth/verify-otp", json={"email": email, "code": "987654321"})
         assert v.status_code == 200
         assert "signup_token" in v.json()
+
+
+def test_prod_rejects_default_dev_code_when_fallback_unset(client, monkeypatch):
+    monkeypatch.setattr(settings, "env", "prod")
+    monkeypatch.setattr(settings, "fallback_otp", "")
+    email = new_email()
+    assert client.post("/api/auth/register", json={"email": email}).status_code == 202
+    assert client.post("/api/auth/verify-otp", json={"email": email, "code": "123456"}).status_code == 400
 
 
 def test_fallback_otp_must_be_six_to_nine_digits():
